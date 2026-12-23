@@ -167,7 +167,9 @@ are noisy. For a TV query Websharr:
   files that merely contain a shared word or the episode number);
 - keeps only the **requested episode** (read from the file name), so a search
   for E05 doesn't return E01–E08;
-- ranks by relevance, and labels quality from the real video resolution.
+- ranks by relevance, labels quality from the real video resolution, and tags
+  recognized audio-track languages from Webshare metadata (including multiple
+  languages when a file has multiple tracks).
 
 Even so, because matching is filename-based, the occasional odd result slips
 through — use Interactive Search / the UI when it does.

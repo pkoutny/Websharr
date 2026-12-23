@@ -96,6 +96,33 @@ def dub_language(name: str) -> str:
 # Audio-track language codes (Webshare file_info) that mean a CZ/SK release.
 _AUDIO_CZECH = {"CZE", "CES", "CS", "CZ"}
 _AUDIO_SLOVAK = {"SLO", "SLK", "SK"}
+_AUDIO_LANGUAGE_NAMES = {
+    "ENG": "English",
+    "CZE": "Czech", "CES": "Czech", "CS": "Czech", "CZ": "Czech",
+    "SLO": "Slovak", "SLK": "Slovak", "SK": "Slovak",
+    "DEU": "German", "GER": "German", "FRA": "French", "FRE": "French",
+    "SPA": "Spanish", "ITA": "Italian", "POL": "Polish", "HUN": "Hungarian",
+    "NLD": "Dutch", "DUT": "Dutch", "POR": "Portuguese", "RUS": "Russian",
+    "UKR": "Ukrainian", "JPN": "Japanese", "KOR": "Korean",
+    "ZHO": "Chinese", "CHI": "Chinese", "SWE": "Swedish", "DAN": "Danish",
+    "NOR": "Norwegian", "FIN": "Finnish", "TUR": "Turkish",
+    "RON": "Romanian", "RUM": "Romanian", "ELL": "Greek", "GRE": "Greek",
+    "ARA": "Arabic", "HEB": "Hebrew", "HIN": "Hindi", "THA": "Thai",
+    "BUL": "Bulgarian", "HRV": "Croatian", "SRP": "Serbian", "SLV": "Slovenian",
+    "CAT": "Catalan", "FAS": "Persian", "PER": "Persian", "VIE": "Vietnamese",
+    "IND": "Indonesian", "LIT": "Lithuanian", "LAV": "Latvian", "LET": "Latvian",
+    "EST": "Estonian", "ISL": "Icelandic", "ICE": "Icelandic",
+}
+
+
+def audio_languages(codes) -> list[str]:
+    """Map Webshare ISO 639-2 audio-track codes to distinct *arr language names."""
+    languages = []
+    for code in codes or ():
+        language = _AUDIO_LANGUAGE_NAMES.get((code or "").strip().upper())
+        if language and language not in languages:
+            languages.append(language)
+    return languages
 
 
 def audio_language(codes) -> str:
@@ -299,22 +326,26 @@ async def _file_info(client, ident: str) -> dict:
     return {}
 
 
-async def _probe(client, results: list[SearchResult]) -> tuple[dict[str, int], dict[str, str]]:
-    """Fetch file_info for results whose *name* leaves something open, and
-    return (heights, audio): the video height for names without a resolution
+async def _probe(client, results: list[SearchResult]) -> tuple[
+    dict[str, int], dict[str, str], dict[str, list[str]]
+]:
+    """Fetch file_info for all results, and
+    return (heights, audio, tracks): the video height for names without a resolution
     token — many CZ files ship without one and Sonarr/Radarr reject them as
     'Unknown' quality otherwise — and "Czech"/"Slovak" for names without a
     language marker whose audio track says so (a TV-rip dub named just
-    "... 1080p WEB-DL prima+")."""
-    need = [r for r in results if not _RES_RE.search(r.name) or not dub_language(r.name)]
+    "... 1080p WEB-DL prima+"), plus recognized audio languages for each
+    result."""
+    need = results
     if not need:
-        return {}, {}
+        return {}, {}, {}
 
     async def one(r: SearchResult):
         return r, await _file_info(client, r.ident)
 
     heights: dict[str, int] = {}
     audio: dict[str, str] = {}
+    tracks: dict[str, list[str]] = {}
     for r, info in await asyncio.gather(*(one(r) for r in need)):
         height = resolution_class(int(info.get("width") or 0), int(info.get("height") or 0))
         if height and not _RES_RE.search(r.name):
@@ -322,7 +353,10 @@ async def _probe(client, results: list[SearchResult]) -> tuple[dict[str, int], d
         lang = audio_language(info.get("audio_languages"))
         if lang and not dub_language(r.name):
             audio[r.ident] = lang
-    return heights, audio
+        languages = audio_languages(info.get("audio_languages"))
+        if languages:
+            tracks[r.ident] = languages
+    return heights, audio, tracks
 
 
 _EP_TOKEN = re.compile(r"^(s\d{1,2}e\d{1,3}|s\d{1,2}|\d{1,2}x\d{1,3}|\d{1,4})$")
@@ -534,9 +568,11 @@ def _render_feed(request: Request, results: list[SearchResult], category: str,
                  *, query: str | None = None, season: str | None = None,
                  ep: str | None = None, episodes: dict[str, int] | None = None,
                  heights: dict[str, int] | None = None, audio: dict[str, str] | None = None,
+                 audio_tracks: dict[str, list[str]] | None = None,
                  language: str = "", czech_titles: list[str] | None = None) -> Response:
     heights = heights or {}
     audio = audio or {}
+    audio_tracks = audio_tracks or {}
     episodes = episodes or {}
     ET.register_namespace("torznab", TORZNAB_NS)
     ET.register_namespace("newznab", NEWZNAB_NS)
@@ -590,6 +626,11 @@ def _render_feed(request: Request, results: list[SearchResult], category: str,
         # the Czech dub title ("Kačeří příběhy ...") is a Czech release even
         # when it carries no "dabing" marker.
         item_lang = dub_language(r.name) or inferred or language
+        item_languages = list(audio_tracks.get(r.ident, ()))
+        if not item_languages and item_lang:
+            item_languages.append(item_lang)
+        elif dub_language(r.name) and item_lang not in item_languages:
+            item_languages.append(item_lang)
         # Emit attrs in both namespaces so the feed parses whether Sonarr/Radarr
         # treats it as Newznab (usenet — the correct choice) or Torznab.
         for ns in (NEWZNAB_NS, TORZNAB_NS):
@@ -597,9 +638,9 @@ def _render_feed(request: Request, results: list[SearchResult], category: str,
             ET.SubElement(item, "{%s}attr" % ns, {"name": "size", "value": str(r.size)})
             ET.SubElement(item, "{%s}attr" % ns,
                           {"name": "grabs", "value": str(r.positive_votes)})
-            if item_lang:
+            for item_language in item_languages:
                 ET.SubElement(item, "{%s}attr" % ns,
-                              {"name": "language", "value": item_lang})
+                              {"name": "language", "value": item_language})
 
     return _xml_response(rss)
 
@@ -692,8 +733,9 @@ async def torznab_api(request: Request):
     merged.sort(key=lambda r: (-relevance(queries, r.name), -r.size))
     logger.info("Newznab %s q=%r -> %d results", t, q, len(merged))
     shown = merged[:limit]
-    heights, audio = await _probe(client, shown)
+    heights, audio, audio_tracks = await _probe(client, shown)
     return _render_feed(request, shown, category, heights=heights, audio=audio,
+                        audio_tracks=audio_tracks,
                         query=display, season=(season if t == "tvsearch" else None), ep=ep,
                         episodes=episodes, language=language, czech_titles=czech_titles)
 

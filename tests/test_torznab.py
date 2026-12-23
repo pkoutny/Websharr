@@ -616,13 +616,19 @@ def test_search_labels_odd_height_with_known_class(client, fake_webshare):
 
 
 def test_search_keeps_existing_resolution(client, fake_webshare):
-    # Name already has a resolution -> no file_info lookup, left as-is.
+    # Metadata adds audio language without changing an existing quality label.
     fake_webshare.results = [SearchResult("q2", "Skvrna 05 - Bestie 720p.mkv", 500_000_000)]
+    fake_webshare.file_infos = {
+        "q2": {"width": 1280, "height": 720, "audio_languages": ["ENG"]}
+    }
     resp = client.get("/torznab/api", params={
         "t": "tvsearch", "apikey": "testkey", "q": "Skvrna", "season": "1", "ep": "5",
     })
-    title = ET.fromstring(resp.content).findtext("channel/item/title")
+    item = ET.fromstring(resp.content).find("channel/item")
+    title = item.findtext("title")
     assert title == "Skvrna S01E05 - Skvrna 05 - Bestie 720p"
+    attrs = {a.get("name"): a.get("value") for a in item.findall(f"{NZNS}attr")}
+    assert attrs["language"] == "English"
 
 
 def test_audio_track_language_tags_czech_dub_without_name_marker(client, fake_webshare, monkeypatch):
@@ -638,34 +644,45 @@ def test_audio_track_language_tags_czech_dub_without_name_marker(client, fake_we
                      1_500_000_000),
         SearchResult("eng", "Futurama s08e02 - Bahnem zapomenute deti 2160p.mkv", 1_400_000_000),
         SearchResult("subs", "Futurama S08E02 1080p CZ titulky.mkv", 1_300_000_000),
+        SearchResult("named", "Futurama S08E02 CZ Dabing 1080p.mkv", 1_200_000_000),
     ]
     info = {"length": 1400, "width": 1920, "height": 1080, "format": "H264", "type": "mkv"}
     fake_webshare.file_infos = {
-        "dub": {**info, "audio_languages": ["CZE"]},
+        "dub": {**info, "audio_languages": ["CZE", "ENG"]},
         "eng": {**info, "audio_languages": ["ENG"]},
         "subs": {**info, "audio_languages": ["ENG"]},
+        "named": {**info, "audio_languages": ["CZE", "ENG"]},
     }
     resp = client.get("/torznab/api", params={
         "t": "tvsearch", "apikey": "testkey", "q": "Futurama", "season": "8", "ep": "2"})
     got = {}
     for it in ET.fromstring(resp.content).findall("channel/item"):
-        attrs = {a.get("name"): a.get("value") for a in it.findall(f"{NZNS}attr")}
-        got[it.findtext("guid")] = (it.findtext("title"), attrs.get("language"))
+        languages = [
+            a.get("value") for a in it.findall(f"{NZNS}attr")
+            if a.get("name") == "language"
+        ]
+        got[it.findtext("guid")] = (it.findtext("title"), languages)
     assert got["websharr-dub"] == (
-        "Futurama S08E02 - Futurama Bahnem zapomenute deti 1080p WEB-DL prima+ CZ", "Czech")
+        "Futurama S08E02 - Futurama Bahnem zapomenute deti 1080p WEB-DL prima+ CZ",
+        ["Czech", "English"])
     assert got["websharr-eng"] == (
-        "Futurama S08E02 - Futurama - Bahnem zapomenute deti 2160p", None)
-    assert got["websharr-subs"] == ("Futurama S08E02 - Futurama 1080p CZ titulky", None)
+        "Futurama S08E02 - Futurama - Bahnem zapomenute deti 2160p", ["English"])
+    assert got["websharr-subs"] == (
+        "Futurama S08E02 - Futurama 1080p CZ titulky", ["English"])
+    assert got["websharr-named"][1] == ["Czech", "English"]
 
 
 def test_audio_language_mapping():
-    from app.torznab import audio_language
+    from app.torznab import audio_language, audio_languages
     assert audio_language(["CZE", "ENG"]) == "Czech"
     assert audio_language(["cze"]) == "Czech"
     assert audio_language(["SLO"]) == "Slovak"
     assert audio_language(["SLK", "CZE"]) == "Czech"
     assert audio_language(["ENG"]) == ""
     assert audio_language([]) == ""
+    assert audio_languages(["CZE", "ENG", "FRA", "eng", "xxx"]) == [
+        "Czech", "English", "French",
+    ]
 
 
 def test_pubdate_is_stable_per_file(client, fake_webshare):
