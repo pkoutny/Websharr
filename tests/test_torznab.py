@@ -621,8 +621,10 @@ def test_search_keeps_existing_resolution(client, fake_webshare):
     resp = client.get("/torznab/api", params={
         "t": "tvsearch", "apikey": "testkey", "q": "Skvrna", "season": "1", "ep": "5",
     })
-    title = ET.fromstring(resp.content).findtext("channel/item/title")
+    item = ET.fromstring(resp.content).find("channel/item")
+    title = item.findtext("title")
     assert title == "Skvrna S01E05 - Skvrna 05 - Bestie 720p"
+    assert item.findtext("comments") == "https://webshare.cz/#/file/q2"
 
 
 def test_audio_track_language_tags_czech_dub_without_name_marker(client, fake_webshare, monkeypatch):

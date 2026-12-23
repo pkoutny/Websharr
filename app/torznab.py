@@ -577,6 +577,7 @@ def _render_feed(request: Request, results: list[SearchResult], category: str,
             f"&nzbname={urllib.parse.quote(title)}"
         )
         ET.SubElement(item, "link").text = link
+        ET.SubElement(item, "comments").text = f"https://webshare.cz/#/file/{urllib.parse.quote(r.ident, safe='')}"
         ET.SubElement(item, "pubDate").text = _pub_date(r.ident)
         ET.SubElement(item, "size").text = str(r.size)
         ET.SubElement(item, "enclosure", {

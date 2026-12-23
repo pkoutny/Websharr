@@ -167,7 +167,9 @@ are noisy. For a TV query Websharr:
   files that merely contain a shared word or the episode number);
 - keeps only the **requested episode** (read from the file name), so a search
   for E05 doesn't return E01–E08;
-- ranks by relevance, and labels quality from the real video resolution.
+- ranks by relevance, and labels quality from the real video resolution;
+- provides a Webshare file-detail link in the Newznab `comments` field, used by
+  Sonarr/Radarr for the release details link.
 
 Even so, because matching is filename-based, the occasional odd result slips
 through — use Interactive Search / the UI when it does.
